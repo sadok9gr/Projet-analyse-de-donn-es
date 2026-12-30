@@ -1,0 +1,512 @@
+---
+lang: fr
+format:
+  pdf:
+    documentclass: scrartcl
+    toc: false
+    number-sections: true
+    fontsize: 10pt
+    papersize: a4
+    geometry:
+      - top=22mm
+      - bottom=22mm
+      - left=22mm
+      - right=22mm
+    fig-align: center
+    fig-pos: H
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| include: false
+library(ggplot2)
+library(corrplot)
+library(gridExtra)
+library(knitr)
+library(BioStatR)
+
+patients <- read.table("Data-Projet-3MIC-2627.txt", header=TRUE)
+patients$Gender <- factor(patients$Gender, levels=c(0,1),
+                          labels=c("Femme","Homme"))
+patients$Physical_Activity_Level <- factor(patients$Physical_Activity_Level,
+                            levels=0:3, labels=c("N0","N1","N2","N3"), ordered=TRUE)
+patients$Family_History <- factor(patients$Family_History, levels=c(0,1),
+                                  labels=c("Non","Oui"))
+patients$Heart_Disease_Risk <- factor(patients$Heart_Disease_Risk, levels=c(0,1),
+                                      labels=c("Faible","Élevé"), ordered=TRUE)
+
+# Vérification du jeu de données
+head(patients)
+dim(patients)
+str(patients)
+summary(patients)
+nb.na <- sum(is.na(patients))
+nb.doublons <- sum(duplicated(patients))
+
+quanti <- patients[,c("Age","Height_cm","BMI","Systolic_BP",
+                       "Diastolic_BP","Cholesterol_LDL",
+                       "Cholesterol_HDL","Fasting_Blood_Sugar")]
+# Abréviations pour faciliter la lecture des graphiques et des tableaux
+names(quanti) <- c("Age","Taille","IMC","PAS","PAD","LDL","HDL","Glycemie")
+
+# Format des valeurs numériques insérées dans le texte
+fmt <- function(x,digits=2){
+  formatC(x,format="f",digits=digits,decimal.mark=",",big.mark=" ")
+}
+
+```
+
+```{=latex}
+\hypersetup{pageanchor=false,pdftitle={Projet d'analyse de données},pdfauthor={Sadok Guermazi et Asli Tiryaki}}
+\begin{titlepage}
+\thispagestyle{empty}
+\begin{center}
+\vspace*{0.19\textheight}
+
+{\LARGE\bfseries Projet d'analyse de données\par}
+\vspace{0.7cm}
+{\large Étude du risque cardiovasculaire\par}
+
+\vfill
+
+{\large Réalisé par :\par}
+\vspace{0.5cm}
+{\large Sadok GUERMAZI\par}
+{\large Asli TIRYAKI\par}
+\vspace{1.15cm}
+{8 Janvier 2027\par}
+
+\vfill
+
+{\large\textsc{INSA Toulouse}\par}
+\vspace{0.35cm}
+{3\textsuperscript{e} année -- Préorientation MIC\par}
+{Année universitaire 2026--2027\par}
+
+\vspace*{0.08\textheight}
+\end{center}
+\end{titlepage}
+\thispagestyle{empty}
+\setcounter{tocdepth}{3}
+\renewcommand{\contentsname}{Sommaire}
+\tableofcontents
+\thispagestyle{empty}
+\clearpage
+\pagenumbering{arabic}
+\hypersetup{pageanchor=true}
+```
+
+# Introduction
+
+Nous disposons d'un jeu de données de `r fmt(nrow(patients),0)` patients, construit à partir d'heuristiques médicales. Chaque patient est décrit par `r ncol(patients)` variables, parmi lesquelles l'âge, la taille, l'IMC, la pression artérielle, le cholestérol et la glycémie. On dispose aussi de quatre informations qualitatives : le genre, le niveau d'activité physique, les antécédents familiaux et le niveau de risque cardiovasculaire.
+
+L'objectif du projet est de voir quelles variables sont liées entre elles et si l'on peut distinguer plusieurs profils de patients. On s'intéressera en particulier aux différences entre les individus de risque faible et de risque élevé.
+
+Nous commençons par une analyse descriptive du jeu de données, d'abord variable par variable, puis en étudiant les relations entre elles. Dans un second temps, l'ACP nous permettra de résumer l'information des mesures quantitatives et de visualiser les individus dans un espace de dimension plus faible. Enfin, nous comparerons deux classifications (CAH et K-means) et décrirons les groupes obtenus, notamment à l'aide des variables qualitatives qui n'interviennent pas dans leur construction. Les données étant synthétiques, les résultats portent sur cet échantillon.
+
+```{=latex}
+\clearpage
+```
+
+# Analyse statistique du jeu de données
+
+## Exploration du jeu de données
+
+```{r}
+#| label: tbl-nature
+#| tbl-cap: "Nature et signification des variables"
+nature <- data.frame(
+  Variable=c("Age","Gender","Height_cm","BMI","Systolic_BP","Diastolic_BP",
+             "Cholesterol_LDL","Cholesterol_HDL","Fasting_Blood_Sugar",
+             "Physical_Activity_Level","Family_History","Heart_Disease_Risk"),
+  Nature=c("Quant. discrète","Qual. nominale","Quant. continue",
+           rep("Quant. continue",6),"Qual. ordinale","Qual. nominale","Qual. ordinale"),
+  Description=c("Âge (années révolues)","Femme / Homme","Taille (cm)",
+    "IMC (kg/m²)","PAS : pression systolique (mmHg)","PAD : pression diastolique (mmHg)",
+    "LDL (mg/dL)","HDL (mg/dL)","Glycémie à jeun (mg/dL)",
+    "N0 faible à N3 élevé","Non / Oui","Faible / Élevé"))
+kable(nature, row.names=FALSE)
+```
+
+On compte `r nrow(patients)` individus et `r ncol(patients)` variables, dont `r ncol(quanti)` quantitatives et `r ncol(patients)-ncol(quanti)` qualitatives. L'âge est discret dans notre fichier car il est donné en années entières. Les autres mesures sont traitées comme continues. Le genre et les antécédents familiaux sont nominaux ; les niveaux d'activité et de risque sont ordonnés.
+
+Le nombre de valeurs manquantes est de `r nb.na` et celui de lignes dupliquées de `r nb.doublons`. Les mesures n'ont pas toutes le même ordre de grandeur : l'écart-type de l'IMC est de `r fmt(sd(patients$BMI))` kg/m², contre `r fmt(sd(patients$Cholesterol_LDL))` mg/dL pour le LDL. Il faudra tenir compte de ces différences avant de réaliser l'ACP et les classifications.
+
+## Analyse unidimensionnelle
+
+### Variables quantitatives
+
+Nous avons choisi de superposer les boxplots aux diagrammes en violon. Les premiers permettent de comparer les médianes et les écarts interquartiles, tandis que les seconds renseignent sur la concentration des valeurs. Les variables étant exprimées dans des unités différentes, nous conservons des échelles séparées, sauf pour la PAS et la PAD qui sont toutes deux mesurées en mmHg.
+
+```{r}
+#| label: tbl-description
+#| tbl-cap: "Indicateurs descriptifs des variables quantitatives"
+stat <- rbind(
+  Min = apply(quanti,2,min),
+  Q1 = apply(quanti,2,quantile,0.25),
+  Mediane = apply(quanti,2,median),
+  Moyenne = apply(quanti,2,mean),
+  Q3 = apply(quanti,2,quantile,0.75),
+  Max = apply(quanti,2,max),
+  ET = apply(quanti,2,sd)
+)
+kable(t(stat),digits=2)
+
+# Comptage des valeurs atypiques de part et d'autre des moustaches
+nb.atypiques <- function(x){
+  q <- quantile(x,c(0.25,0.75))
+  c(Bas=sum(x < q[1]-1.5*IQR(x)),
+    Haut=sum(x > q[2]+1.5*IQR(x)))
+}
+atypiques <- apply(quanti,2,nb.atypiques)
+
+# Valeurs adjacentes : extrémités des moustaches
+adjacentes <- function(x){
+  q <- quantile(x,c(0.25,0.75),names=FALSE)
+  L <- q + diff(q)*c(-1.5,1.5)
+  c(Bas=min(x[x>=L[1]]),Haut=max(x[x<=L[2]]))
+}
+adj <- apply(quanti,2,adjacentes)
+
+# Risque parmi les grandes valeurs atypiques de l'IMC et de la glycémie
+bmi.haut <- patients$BMI > adj["Haut","IMC"]
+gly.haut <- patients$Fasting_Blood_Sugar > adj["Haut","Glycemie"]
+risque.eleve <- patients$Heart_Disease_Risk=="Élevé"
+```
+
+```{r}
+#| fig-cap: "Violin plots et boîtes à moustaches des huit variables quantitatives"
+#| fig-width: 6.5
+#| fig-height: 4.0
+violon <- function(variables,etiquettes,couleurs){
+  d <- stack(quanti[,variables,drop=FALSE])
+  d$ind <- factor(d$ind,levels=variables,labels=etiquettes)
+  ggplot(d,aes(x=ind,y=values,fill=ind))+
+    geom_violin(trim=TRUE,color="grey20")+
+    geom_boxplot(width=.12,fill="white",outlier.size=.8)+
+    scale_fill_manual(values=couleurs)+
+    labs(x=NULL,y=NULL)+
+    theme_minimal(base_size=10)+
+    theme(legend.position="none")
+}
+
+g1 <- violon("Age","Âge (ans)","#F8766D")
+g2 <- violon("Taille","Taille (cm)","#00BA38")
+g3 <- violon("IMC","IMC (kg/m²)","#619CFF")
+g4 <- violon("Glycemie","Glycémie\n(mg/dL)","#F8766D")
+g5 <- violon(c("PAS","PAD"),c("PAS (mmHg)","PAD (mmHg)"),c("#F8766D","#00BFC4"))
+g6 <- violon("LDL","LDL\n(mg/dL)","#F8766D")
+g7 <- violon("HDL","HDL\n(mg/dL)","#00BFC4")
+grid.arrange(g1,g2,g3,g4,g5,g6,g7,
+             layout_matrix=rbind(c(1,2,3,4),c(5,5,6,7)))
+```
+
+La distribution de l'âge est légèrement asymétrique à droite : les patients ont pour moitié entre `r fmt(stat["Q1","Age"],0)` et `r fmt(stat["Q3","Age"],0)` ans, avec une médiane à `r fmt(stat["Mediane","Age"],0)` ans. La partie supérieure de la boîte est un peu plus longue que la partie inférieure (`r fmt(stat["Q3","Age"]-stat["Mediane","Age"],0)` ans contre `r fmt(stat["Mediane","Age"]-stat["Q1","Age"],0)`). Pour la taille, en revanche, la moyenne et la médiane sont proches (`r fmt(stat["Moyenne","Taille"],1)` et `r fmt(stat["Mediane","Taille"],1)` cm). Les moustaches ont des longueurs voisines, malgré `r sum(atypiques[,"Taille"])` observations atypiques.
+
+C'est surtout pour l'IMC et la glycémie que l'on remarque les grandes valeurs isolées. Pour l'IMC, la moitié centrale des observations est comprise entre `r fmt(stat["Q1","IMC"],1)` et `r fmt(stat["Q3","IMC"],1)` kg/m², mais `r atypiques["Haut","IMC"]` valeurs dépassent la moustache supérieure. Même constat pour la glycémie, avec `r atypiques["Haut","Glycemie"]` points atypiques du côté supérieur et un maximum de `r fmt(stat["Max","Glycemie"],0)` mg/dL. Ces deux variables ont une distribution étirée vers les grandes valeurs.
+
+Les deux pressions artérielles ont des boîtes assez symétriques, avec des médianes de `r fmt(stat["Mediane","PAS"],0)` mmHg pour la PAS et `r fmt(stat["Mediane","PAD"],0)` mmHg pour la PAD. On compte `r sum(atypiques[,"PAS"])` valeur atypique pour la PAS et `r sum(atypiques[,"PAD"])` pour la PAD. Le LDL est légèrement dissymétrique à droite, alors que le HDL est plus symétrique : ses quartiles sont à `r fmt(stat["Q1","HDL"],0)` et `r fmt(stat["Q3","HDL"],0)` mg/dL de part et d'autre d'une médiane à `r fmt(stat["Mediane","HDL"],0)` mg/dL.
+
+Les valeurs adjacentes sont les valeurs observées les plus extrêmes qui restent dans les bornes $Q_1-1{,}5\,IQR$ et $Q_3+1{,}5\,IQR$, où $IQR=Q_3-Q_1$. Pour l'IMC, elles valent `r fmt(adj["Bas","IMC"],1)` et `r fmt(adj["Haut","IMC"],1)` kg/m² ; pour la glycémie, `r fmt(adj["Bas","Glycemie"],0)` et `r fmt(adj["Haut","Glycemie"],0)` mg/dL. Les points au-delà des moustaches sont atypiques.
+
+Parmi les `r sum(bmi.haut)` patients présentant un IMC atypique élevé, `r sum(bmi.haut & risque.eleve)` sont classés en risque élevé. Pour la glycémie, on en compte `r sum(gly.haut & risque.eleve)` sur `r sum(gly.haut)`. Les proportions sont supérieures à celle de l'ensemble de l'échantillon (`r fmt(100*mean(risque.eleve),1)` %), mais ces groupes restent de petite taille. Comme ces valeurs ne correspondent pas à une erreur identifiée dans le fichier, on les conserve.
+
+On a également représenté l'âge et l'IMC sous forme d'histogrammes. Le boxplot résume leur distribution mais ne montre pas directement les classes de valeurs les plus fréquentes. Nous choisissons un pas de cinq ans pour l'âge et de deux unités pour l'IMC.
+
+```{r}
+#| fig-cap: "Distribution de l'âge (années) et de l'IMC (kg/m²)"
+#| fig-width: 6.5
+#| fig-height: 2.15
+g1 <- ggplot(patients,aes(x=Age))+
+  geom_histogram(binwidth=5,boundary=0,color="white",fill="skyblue")+
+  labs(x="Âge (années)",y="Effectif")+theme_minimal()
+g2 <- ggplot(patients,aes(x=BMI))+
+  geom_histogram(binwidth=2,boundary=0,color="white",fill="skyblue")+
+  labs(x="IMC (kg/m²)",y="Effectif")+theme_minimal()
+grid.arrange(g1,g2,ncol=2)
+
+# Classes les plus fréquentes, avec les mêmes bornes que les histogrammes
+h.age <- hist(patients$Age,breaks=seq(floor(min(patients$Age)/5)*5,
+                                    ceiling(max(patients$Age)/5)*5,5),
+              plot=FALSE)
+h.imc <- hist(patients$BMI,breaks=seq(floor(min(patients$BMI)/2)*2,
+                                    ceiling(max(patients$BMI)/2)*2,2),
+              plot=FALSE)
+i.age <- which.max(h.age$counts)
+i.imc <- which.max(h.imc$counts)
+```
+
+L'histogramme de l'âge montre une concentration autour des classes centrales. La classe la plus représentée s'étend de `r h.age$breaks[i.age]` à `r h.age$breaks[i.age+1]` ans. Les effectifs diminuent ensuite vers les âges les plus élevés. Pour l'IMC, le maximum d'effectif se situe entre `r h.imc$breaks[i.imc]` et `r h.imc$breaks[i.imc+1]` kg/m². La queue de l'histogramme s'étend davantage à droite, ce qui explique que la moyenne (`r fmt(stat["Moyenne","IMC"],1)`) soit supérieure à la médiane (`r fmt(stat["Mediane","IMC"],1)`).
+
+### Variables qualitatives
+
+Pour les variables qualitatives, on représente les fréquences plutôt que les indicateurs calculés précédemment. Le diagramme en secteurs permet de voir rapidement la répartition des genres. Les diagrammes en barres conviennent notamment aux niveaux d'activité et de risque, dont on conserve l'ordre des modalités.
+
+```{r}
+#| fig-cap: "Répartition de l'échantillon selon les quatre variables qualitatives"
+#| fig-width: 6.5
+#| fig-height: 3.6
+dfgenre <- data.frame(group=levels(patients$Gender),
+                      value=as.vector(table(patients$Gender))/nrow(patients))
+g1 <- ggplot(dfgenre,aes(x="",y=value,fill=group))+
+  geom_bar(width=1,stat="identity",color="white")+
+  coord_polar("y",start=0)+
+  geom_text(aes(label=paste0(round(100*value,1)," %")),
+            position=position_stack(vjust=.5),size=4,fontface="bold")+
+  scale_fill_manual(values=c("#F8766D","#00BFC4"))+
+  labs(fill=NULL)+theme_void()+
+  theme(legend.position="bottom")
+g2 <- ggplot(patients,aes(x=Physical_Activity_Level))+
+  geom_bar(aes(y=after_stat(prop),group=1),fill="skyblue")+
+  labs(x="Activité physique",y="Fréquence")+theme_minimal()
+g3 <- ggplot(patients,aes(x=Family_History))+
+  geom_bar(aes(y=after_stat(prop),group=1),fill="skyblue")+
+  labs(x="Antécédents familiaux",y="Fréquence")+theme_minimal()
+g4 <- ggplot(patients,aes(x=Heart_Disease_Risk))+
+  geom_bar(aes(y=after_stat(prop),group=1),fill="skyblue")+
+  labs(x="Risque cardiovasculaire",y="Fréquence")+theme_minimal()
+grid.arrange(g1,g2,g3,g4,ncol=2)
+```
+
+```{r}
+#| label: tbl-freq
+t1 <- table(patients$Gender)
+t2 <- table(patients$Physical_Activity_Level)
+t3 <- table(patients$Family_History)
+t4 <- table(patients$Heart_Disease_Risk)
+effectifs <- c(as.vector(t1),as.vector(t2),
+               as.vector(t3),as.vector(t4))
+
+freq <- data.frame(
+  Variable=c(rep("Genre",2),rep("Activité",4),
+             rep("Antécédents",2),rep("Risque",2)),
+  Modalite=c(names(t1),names(t2),names(t3),names(t4)),
+  Effectif=effectifs,
+  Pourcentage=fmt(100*effectifs/nrow(patients),1)
+)
+
+f.genre <- prop.table(t1)
+f.activite <- prop.table(t2)
+f.famille <- prop.table(t3)
+f.risque <- prop.table(t4)
+
+# Fréquences cumulées seulement pour les variables ordinales
+fc.activite <- cumsum(f.activite)
+fc.risque <- cumsum(f.risque)
+freq$Cumulee <- c("–","–",fmt(100*fc.activite,1),
+                 "–","–",fmt(100*fc.risque,1))
+kable(freq,format="latex",longtable=FALSE,booktabs=TRUE,
+      caption="Effectifs et fréquences des modalités",position="H",
+      row.names=FALSE,align=c("l","l","r","r","r"),
+      col.names=c("Variable","Modalité","Effectif","Fréquence (%)",
+                  "Cumul (%)"))
+```
+
+La répartition du genre est assez équilibrée (`r fmt(100*f.genre["Homme"],1)` % d'hommes contre `r fmt(100*f.genre["Femme"],1)` % de femmes). Concernant l'activité physique, la majorité des patients se situe aux niveaux N1 et N2, qui regroupent à eux deux `r fmt(100*sum(f.activite[c("N1","N2")]),1)` % de la population. `r names(t2)[which.max(t2)]` est le mode de la distribution. À l'opposé, N3 ne représente que `r fmt(100*f.activite["N3"],1)` % des individus. Le cumul jusqu'à N1 atteint `r fmt(100*fc.activite["N1"],1)` % : la majorité des patients se situe donc aux niveaux N0 ou N1.
+
+Les antécédents familiaux sont nettement moins équilibrés : seuls `r fmt(t3["Oui"],0)` des `r fmt(nrow(patients),0)` patients en ont, soit `r fmt(100*f.famille["Oui"],1)` %. On retrouve une répartition beaucoup plus équilibrée pour la variable risque, avec `r fmt(100*f.risque["Élevé"],1)` % de risque élevé. Cette dernière proportion servira de référence lorsque l'on comparera les profils des groupes dans la suite du projet.
+
+## Analyse bidimensionnelle
+
+### Quantitative – quantitative
+
+Pour les couples de variables quantitatives, on calcule le coefficient de corrélation linéaire de Pearson. Plus sa valeur absolue est proche de 1, plus la liaison linéaire est forte. Les ellipses montrent le signe et l’intensité des liaisons (bleu pour les positives, rouge pour les négatives). Plus elles sont aplaties, plus la liaison linéaire est forte. L’échelle de couleurs va de -1 à 1. Les coefficients sont repris dans le tableau pour préciser les valeurs.
+
+```{r}
+#| fig-cap: "Matrice de corrélations entre les variables quantitatives"
+#| fig-width: 5.6
+#| fig-height: 4.1
+M <- cor(quanti)
+corrplot(M,method="ellipse",type="full",
+         tl.col="red",tl.srt=90,tl.cex=.85,
+         cl.pos="r",cl.cex=.8)
+```
+
+```{r}
+#| label: tbl-correlations
+#| tbl-cap: "Coefficients de corrélation de Pearson"
+kable(M,digits=2)
+```
+
+On distingue assez facilement deux groupes de variables. Le premier regroupe l'âge, les pressions artérielles et le LDL. La PAS et la PAD ont la corrélation la plus forte de la matrice ($r=$ `r fmt(M["PAS","PAD"])`). L'âge est lui aussi lié à ces deux mesures ($r=$ `r fmt(M["Age","PAS"])` et `r fmt(M["Age","PAD"])`) ainsi qu'au LDL ($r=$ `r fmt(M["Age","LDL"])`). Il y a donc une redondance d'information entre ces variables.
+
+Le second groupe est composé de l'IMC, de la glycémie et du HDL. L'IMC et la glycémie évoluent globalement dans le même sens ($r=$ `r fmt(M["IMC","Glycemie"])`), alors que le HDL est corrélé négativement à l'IMC ($r=$ `r fmt(M["IMC","HDL"])`) et à la glycémie ($r=$ `r fmt(M["Glycemie","HDL"])`).
+
+La corrélation entre la taille et le HDL ($r=$ `r fmt(M["Taille","HDL"])`) mérite d'être examinée séparément selon le genre : celui-ci pourrait être lié aux deux mesures.
+
+```{r}
+#| include: false
+femmes <- subset(patients,Gender=="Femme")
+hommes <- subset(patients,Gender=="Homme")
+r.femmes <- cor(femmes$Height_cm,femmes$Cholesterol_HDL)
+r.hommes <- cor(hommes$Height_cm,hommes$Cholesterol_HDL)
+```
+
+Chez les femmes, le coefficient vaut `r fmt(r.femmes)`, et chez les hommes `r fmt(r.hommes)`, contre `r fmt(M["Taille","HDL"])` sur l'ensemble des patients. La liaison négative s'atténue donc à l'intérieur de chaque groupe, surtout chez les hommes. Une partie de la liaison globale correspond aux différences entre les deux genres ; il subsiste néanmoins une liaison négative au sein des groupes. On ne peut pas attribuer toute la corrélation au genre.
+
+En revanche, la corrélation entre âge et IMC est proche de zéro (`r fmt(M["Age","IMC"])`), de même qu'entre taille et PAS (`r fmt(M["Taille","PAS"])`). Pour illustrer la différence entre les liaisons positives et négatives, on s'intéresse aux couples âge–PAS et IMC–HDL.
+
+```{r}
+#| fig-cap: "Nuages de points pour deux relations mises en évidence"
+#| fig-width: 6.5
+#| fig-height: 2.7
+g1 <- ggplot(patients,aes(x=Age,y=Systolic_BP))+
+  geom_point(alpha=.25,size=.7)+geom_smooth(method="lm",color="blue",se=FALSE)+labs(x="Âge",y="PAS (mmHg)")+theme_minimal()
+g2 <- ggplot(patients,aes(x=BMI,y=Cholesterol_HDL))+
+  geom_point(alpha=.25,size=.7)+geom_smooth(method="lm",color="blue",se=FALSE)+labs(x="IMC",y="HDL (mg/dL)")+theme_minimal()
+grid.arrange(g1,g2,ncol=2)
+```
+
+Le premier nuage est assez allongé suivant une direction croissante, alors que le deuxième est orienté dans le sens opposé. On remarque également que les points sont davantage dispersés autour de la droite pour le couple IMC–HDL. C'est cohérent avec les coefficients précédents : la liaison âge–PAS est plus forte en valeur absolue.
+
+### Quantitative – qualitative
+
+On calcule le carré du rapport de corrélation entre une variable qualitative $X$ à $K$ modalités et une variable quantitative $Y$ :
+
+$$
+\eta^2_{Y\mid X}=\frac{\sum_{k=1}^{K}n_k(\bar y_k-\bar y)^2}
+{\sum_{i=1}^{n}(y_i-\bar y)^2}.
+$$
+
+On note $n_k$ l'effectif de la modalité $k$, $\bar y_k$ la moyenne de $Y$ dans cette modalité et $\bar y$ sa moyenne globale. Le nombre total de patients est $n$ et $y_i$ désigne la mesure du patient $i$. Ce rapport entre l'inertie interclasse et l'inertie totale varie de 0 à 1. On représente ensuite par des boxplots les couples dont les rapports sont les plus intéressants.
+
+```{r}
+#| label: tbl-eta
+#| tbl-cap: "Rapports de corrélation entre les variables quantitatives et qualitatives"
+TabEta <- data.frame(
+  Genre=apply(quanti,2,function(x) eta2(x,patients$Gender)),
+  Activite=apply(quanti,2,function(x) eta2(x,patients$Physical_Activity_Level)),
+  Antecedents=apply(quanti,2,function(x) eta2(x,patients$Family_History)),
+  Risque=apply(quanti,2,function(x) eta2(x,patients$Heart_Disease_Risk)))
+kable(TabEta,digits=3)
+
+med.taille <- tapply(patients$Height_cm,patients$Gender,median)
+med.hdl <- tapply(patients$Cholesterol_HDL,patients$Gender,median)
+med.pas <- tapply(patients$Systolic_BP,patients$Heart_Disease_Risk,median)
+med.age <- tapply(patients$Age,patients$Heart_Disease_Risk,median)
+```
+
+```{r}
+#| fig-cap: "Distributions conditionnelles : genre et risque cardiovasculaire"
+#| fig-width: 6.5
+#| fig-height: 3.4
+g1 <- ggplot(patients,aes(x=Gender,y=Height_cm))+geom_boxplot(fill="white",outlier.size=.8)+labs(x="Genre",y="Taille (cm)")+theme(axis.text.x=element_text(angle=45,hjust=1))
+g2 <- ggplot(patients,aes(x=Gender,y=Cholesterol_HDL))+geom_boxplot(fill="white",outlier.size=.8)+labs(x="Genre",y="HDL (mg/dL)")+theme(axis.text.x=element_text(angle=45,hjust=1))
+g3 <- ggplot(patients,aes(x=Heart_Disease_Risk,y=Systolic_BP))+geom_boxplot(fill="white",outlier.size=.8)+labs(x="Risque",y="PAS (mmHg)")+theme(axis.text.x=element_text(angle=45,hjust=1))
+g4 <- ggplot(patients,aes(x=Heart_Disease_Risk,y=Age))+geom_boxplot(fill="white",outlier.size=.8)+labs(x="Risque",y="Âge (années)")+theme(axis.text.x=element_text(angle=45,hjust=1))
+grid.arrange(g1,g2,g3,g4,ncol=2)
+```
+
+La liaison la plus marquée du tableau est celle entre le genre et la taille ($\eta^2=$ `r fmt(TabEta["Taille","Genre"],3)`). Sur les boxplots, les deux boîtes ne se recouvrent même pas : la médiane est de `r fmt(med.taille["Femme"],1)` cm chez les femmes, contre `r fmt(med.taille["Homme"],1)` cm chez les hommes. Pour le HDL, on retrouve aussi un décalage entre les deux genres (médianes de `r fmt(med.hdl["Femme"],0)` et `r fmt(med.hdl["Homme"],0)` mg/dL), mais les boîtes se chevauchent. Le rapport de corrélation est plus faible (`r fmt(TabEta["HDL","Genre"],3)`).
+
+Si l'on s'intéresse maintenant au risque, la PAS arrive en tête de la colonne correspondante ($\eta^2=$ `r fmt(TabEta["PAS","Risque"],3)`). La médiane passe de `r fmt(med.pas["Faible"],0)` mmHg pour le risque faible à `r fmt(med.pas["Élevé"],0)` mmHg pour le risque élevé. L'âge suit la même tendance, avec une différence de `r fmt(med.age["Élevé"]-med.age["Faible"],0)` ans entre les médianes. Cependant, les boîtes se recouvrent dans les deux cas. La PAD et le LDL présentent également une liaison moins marquée avec le risque (`r fmt(TabEta["PAD","Risque"],3)` et `r fmt(TabEta["LDL","Risque"],3)`).
+
+Un autre point ressort du tableau : les rapports associés à l'activité physique et aux antécédents familiaux sont tous proches de zéro (au plus `r fmt(max(TabEta[,c("Activite","Antecedents")]),3)`, après arrondi). Ces variables différencient très peu les moyennes des mesures quantitatives. Il reste à voir si elles sont liées au risque lui-même.
+
+### Qualitative – qualitative
+
+Pour comparer deux variables qualitatives, on utilise leurs tables de contingence et les profils-lignes et colonnes. Les profils-lignes indiquent la répartition du risque dans chaque modalité de l'autre variable ; les profils-colonnes permettent la lecture inverse. Les diagrammes en mosaïque représentent à la fois les effectifs et les proportions.
+
+```{r}
+#| label: tbl-cont
+#| tbl-cap: "Profils-lignes : répartition du risque par modalité (en %)"
+tab.genre <- table(patients$Gender,patients$Heart_Disease_Risk)
+tab.activite <- table(patients$Physical_Activity_Level,
+                     patients$Heart_Disease_Risk)
+tab.famille <- table(patients$Family_History,patients$Heart_Disease_Risk)
+
+p.genre <- prop.table(tab.genre,margin=1)
+p.activite <- prop.table(tab.activite,margin=1)
+p.famille <- prop.table(tab.famille,margin=1)
+
+profils <- rbind(p.genre,p.activite,p.famille)
+effectifs <- c(rowSums(tab.genre),rowSums(tab.activite),
+               rowSums(tab.famille))
+kable(data.frame(Modalite=rownames(profils),
+                 Effectif=effectifs,round(100*profils,1)),
+      row.names=FALSE)
+```
+
+Prenons l'exemple des antécédents familiaux et du risque :
+
+```{r}
+#| label: tbl-effectifs-famille
+#| tbl-cap: "Table de contingence avec marges : antécédents et risque"
+kable(addmargins(tab.famille))
+```
+
+```{r}
+#| label: tbl-colonnes-famille
+#| tbl-cap: "Profils-colonnes : antécédents selon le risque (en %)"
+col.famille <- prop.table(tab.famille,margin=2)
+kable(100*col.famille,digits=1)
+```
+
+Parmi les patients à risque élevé, `r fmt(100*col.famille["Oui","Élevé"],1)` % ont des antécédents familiaux, contre `r fmt(100*col.famille["Oui","Faible"],1)` % chez ceux de risque faible. Ce sont les proportions à l'intérieur de chaque niveau de risque, et non à l'intérieur de chaque groupe d'antécédents.
+
+```{r}
+#| fig-cap: "Mosaïques : activité, antécédents et risque"
+#| fig-width: 6.5
+#| fig-height: 2.65
+par(mfrow=c(1,2),mar=c(4,4,2,1))
+mosaicplot(tab.activite,color=c("#00BFC4","#F8766D"),main="Activité et risque",xlab="Activité",ylab="Risque",cex.axis=.8)
+mosaicplot(tab.famille,color=c("#00BFC4","#F8766D"),main="Antécédents et risque",xlab="Antécédents",ylab="Risque",cex.axis=.8)
+par(mfrow=c(1,1))
+```
+
+Sur la mosaïque activité–risque, la part du risque élevé diminue à mesure que le niveau d'activité augmente, de `r fmt(100*p.activite["N0","Élevé"],1)` % en N0 à `r fmt(100*p.activite["N3","Élevé"],1)` % en N3. Le risque faible devient majoritaire dès N1. L'écart entre les deux niveaux extrêmes atteint `r fmt(100*(p.activite["N0","Élevé"]-p.activite["N3","Élevé"]),1)` points.
+
+La différence est encore plus nette pour les antécédents familiaux. La colonne « Oui » est moins large, puisque cette modalité est minoritaire, mais le risque élevé représente `r fmt(100*p.famille["Oui","Élevé"],1)` % de son effectif, contre `r fmt(100*p.famille["Non","Élevé"],1)` % pour la modalité « Non ». Il s'agit d'un écart de `r fmt(100*(p.famille["Oui","Élevé"]-p.famille["Non","Élevé"]),1)` points entre les deux groupes.
+
+Le genre, à l'inverse, paraît peu lié au risque : les profils-lignes donnent des proportions très proches pour les femmes et les hommes (`r fmt(100*p.genre["Femme","Élevé"],1)` % et `r fmt(100*p.genre["Homme","Élevé"],1)` % de risque élevé).
+
+```{r}
+# Étude des trois couples ne contenant pas la variable risque
+tab.ga <- table(patients$Gender,patients$Physical_Activity_Level)
+tab.gf <- table(patients$Gender,patients$Family_History)
+tab.af <- table(patients$Physical_Activity_Level,patients$Family_History)
+ga <- 100*prop.table(tab.ga,margin=1)
+gf <- 100*prop.table(tab.gf,margin=1)
+af <- 100*prop.table(tab.af,margin=1)
+kable(ga,caption="Activité selon le genre (en %)",digits=1)
+```
+
+```{r}
+kable(gf,caption="Antécédents familiaux selon le genre (en %)",digits=1)
+```
+
+```{r}
+kable(af,caption="Antécédents familiaux selon le niveau d'activité (en %)",digits=1)
+```
+
+Les trois autres couples de variables présentent des profils-lignes assez semblables. L'écart le plus important pour l'activité selon le genre est de `r fmt(max(abs(ga["Femme",]-ga["Homme",])),1)` points de pourcentage. Les antécédents concernent `r fmt(gf["Femme","Oui"],1)` % des femmes contre `r fmt(gf["Homme","Oui"],1)` % des hommes, et entre `r fmt(min(af[,"Oui"]),1)` et `r fmt(max(af[,"Oui"]),1)` % des patients selon le niveau d'activité.
+
+Pour comparer l'intensité des liaisons entre les six couples de variables qualitatives, on utilise le V de Cramér :
+
+$$
+V=\sqrt{\frac{\chi^2}{n\min(J-1,K-1)}}.
+$$
+
+Ici, $n$ est l'effectif total, $J$ et $K$ sont les nombres de modalités et $\chi^2$ est la statistique du khi-deux de Pearson. Plus $V$ est proche de zéro, moins la liaison est marquée.
+
+```{r}
+#| label: tbl-cramer
+#| tbl-cap: "V de Cramér des six couples de variables qualitatives"
+cramer <- function(tab){
+  chi2 <- chisq.test(tab,correct=FALSE)$statistic
+  sqrt(as.numeric(chi2)/(sum(tab)*min(nrow(tab)-1,ncol(tab)-1)))
+}
+V <- c(cramer(tab.genre),cramer(tab.activite),cramer(tab.famille),
+       cramer(tab.ga),cramer(tab.gf),cramer(tab.af))
+names(V) <- c("Genre - Risque","Activité - Risque","Antécédents - Risque",
+              "Genre - Activité","Genre - Antécédents","Activité - Antécédents")
+kable(data.frame(Couple=names(V),Cramer=V),digits=3,row.names=FALSE,
+      col.names=c("Couple","V de Cramér"))
+```
+
+Les valeurs les plus élevées correspondent aux antécédents et au risque (`r fmt(V["Antécédents - Risque"],3)`), puis à l'activité et au risque (`r fmt(V["Activité - Risque"],3)`). Même ces liaisons restent modestes. Les autres coefficients sont proches de zéro, notamment celui du genre et du risque (`r fmt(V["Genre - Risque"],3)`), ce qui confirme les observations faites à partir des profils-lignes.
+
+On retient essentiellement les liens entre le risque, l'activité et les antécédents familiaux, ainsi que les deux groupes de variables corrélées mis en évidence précédemment. Ces derniers seront à prendre en compte dans l'interprétation de l'ACP. Les variables ayant des unités et des dispersions différentes, il faudra réaliser une ACP centrée-réduite.
